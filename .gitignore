@@ -1,0 +1,17 @@
+__pycache__/
+.venv/
+/.venv-legacy/
+/scripts/.venv-export/
+*.sqlite3
+*.sqlite3-*
+/build/
+/dist/
+/*.spec
+/data/
+/models/
+/enrollment/
+/clips/
+/AI316_Project_Proposal.docx
+~$*
+*.pt
+*.pth
