@@ -49,6 +49,18 @@ uv run --locked --extra vision reid-gate-enroll enrollment
 
 For a fresh export, use `scripts/export_models.py` in a separate uv environment with PyTorch, Ultralytics, Torchreid, and ONNX installed. Use the MSMT17 OSNet x0.25 checkpoint. [Torchreid model zoo](https://kaiyangzhou.github.io/deep-person-reid/MODEL_ZOO)
 
+## Use the FYP models
+
+The sibling FYP project has **YOLO26l** and **OSNet IBN x1.0** PyTorch checkpoints. Use its existing Python environment to export them once, then run the ONNX files with the same Gradio dashboard. Replace the FYP path if the projects are laid out differently.
+
+```powershell
+$fyp = (Resolve-Path '../../FYP').Path
+& "$fyp/.venv/Scripts/python.exe" scripts/export_models.py "$fyp/weights/osnet_ibn_x1_0_msmt17.pth" --yolo "$fyp/weights/yolo26l.pt" --osnet-variant osnet_ibn_x1_0 --torchreid-models "$fyp/Repos/deep-person-reid/torchreid/models" --output models/fyp
+uv run --locked --extra dashboard --extra vision reid-gate --dashboard --vision --detector models/fyp/yolo26l.onnx --encoder models/fyp/osnet.onnx --gallery models/fyp/gallery.npz
+```
+
+Use a separate gallery for the FYP encoder. To create it, run `uv run --locked --extra vision reid-gate-enroll enrollment --detector models/fyp/yolo26l.onnx --encoder models/fyp/osnet.onnx --output models/fyp/gallery.npz`. The default Mini models stay available for quick CPU demos.
+
 ## Connect the Arduino Uno and cameras
 
 Open `firmware/reid_gate/reid_gate.ino` in Arduino IDE, select **Arduino Uno** and the board's port, then verify and upload. The sketch reports HC-SR04 distance readings and controls the LEDs and an active buzzer. Position the sensor so it has a stable unobstructed reading within its valid range.
