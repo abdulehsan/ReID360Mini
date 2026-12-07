@@ -1,6 +1,7 @@
-"""YOLOv8 detection, OSNet embeddings and FAISS enrollment matching."""
+"""YOLO detection, OSNet embeddings and FAISS enrollment matching."""
 
 from dataclasses import dataclass
+from hashlib import file_digest
 from pathlib import Path
 
 import cv2
@@ -26,17 +27,21 @@ class Vision:
         self.encoder = ort.InferenceSession(str(encoder), options, providers=["CPUExecutionProvider"])
         self.detector_input = self.detector.get_inputs()[0]
         self.encoder_input = self.encoder.get_inputs()[0]
+        with encoder.open("rb") as file:
+            self.encoder_digest = file_digest(file, "sha256").hexdigest()
         size = self.detector_input.shape[-2:]
         if self.detector_input.shape[:2] != [1, 3] or not all(
             isinstance(value, int) and value > 0 for value in size
         ):
-            raise ValueError("Export YOLOv8 with fixed image dimensions")
+            raise ValueError("Export the YOLO detector with fixed image dimensions")
         if self.encoder_input.shape[1:] != [3, 256, 128]:
             raise ValueError("Export OSNet with RGB crops of height 256 and width 128")
         self.names: list[str] = []
         self.index = None
         if gallery is not None:
             with np.load(gallery, allow_pickle=False) as data:
+                if "encoder_digest" in data and data["encoder_digest"].item() != self.encoder_digest:
+                    raise ValueError("The enrollment gallery was built with a different OSNet model")
                 self.names = data["names"].tolist()
                 vectors = np.ascontiguousarray(data["vectors"], dtype=np.float32)
             if vectors.ndim != 2 or len(vectors) != len(self.names) or not len(vectors):
@@ -63,21 +68,36 @@ class Vision:
         rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
         tensor = rgb.transpose(2, 0, 1)[None].astype(np.float32) / 255
         output, = self.detector.run(None, {self.detector_input.name: tensor})
-        if output.ndim != 3 or output.shape[:2] != (1, 84):
-            raise ValueError("Expected a YOLOv8 COCO detection export with built-in NMS disabled")
+        if output.ndim != 3 or output.shape[0] != 1:
+            raise ValueError("Expected a single-image YOLO detection output")
+        if output.shape[2] == 6:
+            rows = output[0]
+            boxes = rows[(rows[:, 4] >= 0.35) & (rows[:, 5] == 0), :5]
+            needs_nms = False
+        elif output.shape[1] == 84:
+            rows = output[0].T
+            boxes = rows[rows[:, 4] >= 0.35, :5].copy()
+            centers = boxes[:, :2].copy()
+            sizes = boxes[:, 2:4] / 2
+            boxes[:, :2] = centers - sizes
+            boxes[:, 2:4] = centers + sizes
+            needs_nms = True
+        else:
+            raise ValueError("Unsupported YOLO detection layout, expected COCO scores or xyxy detections")
 
-        rows = output[0].T
-        scores = rows[:, 4]
         candidates, confidence = [], []
-        for x, y, w, h, score in rows[scores >= 0.35, :5]:
-            x1 = max(0, round((x - w / 2 - left) / scale))
-            y1 = max(0, round((y - h / 2 - top) / scale))
-            x2 = min(width, round((x + w / 2 - left) / scale))
-            y2 = min(height, round((y + h / 2 - top) / scale))
+        for xmin, ymin, xmax, ymax, score in boxes:
+            x1 = max(0, round((xmin - left) / scale))
+            y1 = max(0, round((ymin - top) / scale))
+            x2 = min(width, round((xmax - left) / scale))
+            y2 = min(height, round((ymax - top) / scale))
             if x2 > x1 and y2 > y1:
                 candidates.append([x1, y1, x2 - x1, y2 - y1])
                 confidence.append(float(score))
-        indices = cv2.dnn.NMSBoxes(candidates, confidence, 0.35, 0.45)
+        indices = (
+            cv2.dnn.NMSBoxes(candidates, confidence, 0.35, 0.45)
+            if needs_nms else range(len(candidates))
+        )
         detections = []
         for index in np.asarray(indices, dtype=int).ravel():
             x, y, w, h = candidates[index]

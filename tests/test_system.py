@@ -3,7 +3,9 @@ from io import BytesIO
 from math import isnan
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
+import numpy as np
 from fastapi.testclient import TestClient
 
 from reid_gate.demo import SCENARIOS
@@ -11,6 +13,7 @@ from reid_gate.hardware import read_distance, send_actuators
 from reid_gate.monitor import Monitor
 from reid_gate.rules import CORRIDOR, ROOM_2, Actuators, Decision, EventLog, Gate, Recognition
 from reid_gate.server import create_app
+from reid_gate.vision import Vision
 
 
 class GateTests(unittest.TestCase):
@@ -52,6 +55,20 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(client.post("/decide", json=payload).json()["decision"], "authorized")
                 self.assertEqual(client.post("/decide", json={"distance_cm": 32, "last_camera": 2}).status_code, 422)
                 self.assertEqual(client.post("/reid", files={"image": ("frame.jpg", b"x")}).status_code, 503)
+
+    def test_yolo_export_layouts(self):
+        detector = Vision.__new__(Vision)
+        detector.detector_input = SimpleNamespace(name="image", shape=[1, 3, 100, 100])
+        frame = np.zeros((100, 100, 3), dtype=np.uint8)
+
+        raw = np.zeros((1, 84, 2), dtype=np.float32)
+        raw[0, :5, 0] = [30, 35, 20, 30, 0.9]
+        compact = np.array([[[20, 20, 40, 50, 0.9, 0], [0, 0, 90, 90, 0.99, 2]]])
+        for layout in (raw, compact):
+            detector.detector = SimpleNamespace(run=lambda *_: [layout])
+            boxes = detector.boxes(frame)
+            self.assertEqual(len(boxes), 1)
+            self.assertEqual(boxes[0][0], (20, 20, 40, 50))
 
 
 if __name__ == "__main__":

@@ -36,7 +36,8 @@ def main() -> None:
         parser.exit(1, "No enrollment photos found\n")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("wb") as output:
-        np.savez_compressed(output, names=names, vectors=np.stack(vectors))
+        np.savez_compressed(output, names=names, vectors=np.stack(vectors),
+                            encoder_digest=vision.encoder_digest)
     print(f"Enrolled {len(set(names))} people from {len(vectors)} photos")
 
 
