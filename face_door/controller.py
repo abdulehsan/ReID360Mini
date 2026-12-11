@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from hmac import compare_digest
 from threading import RLock
-from time import monotonic
+from time import perf_counter
 
 import cv2
 
@@ -56,7 +56,7 @@ class Enrollment:
 
 
 class Door:
-    def __init__(self, engine, store, threshold, webcam, board=None, pin=None, clock=monotonic):
+    def __init__(self, engine, store, threshold, webcam, board=None, pin=None, clock=perf_counter):
         self.engine, self.store, self.threshold = engine, store, threshold
         self.webcam, self.board, self.pin, self.clock = webcam, board, pin, clock
         self.lock = RLock()

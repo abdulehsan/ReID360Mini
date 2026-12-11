@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import sys
 
 from .controller import Door, Webcam
 from .serial_link import Board
@@ -22,6 +23,8 @@ def main(default=None):
     parser.add_argument("--port", type=int)
     parser.add_argument("--com-port", help="Omit to use simulation mode")
     parser.add_argument("--webcam", type=int, default=0)
+    parser.add_argument("--device", choices=("auto", "cuda", "cpu"),
+                        default="cpu" if getattr(sys, "frozen", False) else "auto")
     args = parser.parse_args()
     if not 0 < args.threshold <= 1:
         parser.error("Threshold must be greater than 0 and at most 1")
@@ -34,7 +37,8 @@ def main(default=None):
     ):
         os.environ.setdefault(variable, str(Path(location).resolve()))
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
-    engine = Engine(args.models)
+    engine = Engine(args.models, args.device)
+    print(f"Face inference: {engine.provider}", flush=True)
     store = Store(args.database)
     if args.mode == "api":
         import uvicorn

@@ -11,15 +11,17 @@ $env:FACE_DOOR_ADMIN_PIN = Read-Host 'Set a local admin PIN' -MaskInput
 .\.venv\Scripts\python.exe -m face_door dashboard
 ```
 
-Open [the dashboard](http://127.0.0.1:7860/). In simulation, use **Simulate approach** and **Simulate leaving**. The dashboard can use the webcam or a local photo you place in **Simulation frame**. For the hardware setup, add `--com-port COM3` with the actual COM port. Use `--webcam 1` to select a different webcam.
+Open [the dashboard](http://127.0.0.1:7860/). In simulation, use **Simulate approach** and **Simulate leaving**. To supply a local photo, expand **Use a test image** on the Monitor tab. Leave it empty to use the webcam. For the hardware setup, add `--com-port COM3` with the actual COM port. Use `--webcam 1` to select a different webcam. Press **Ctrl+C** in the launch terminal to close the server.
 
-On the first run, your face should show **UNKNOWN PERSON**. Open **Enrollment and people**, enter the admin PIN, enter a name, and start enrollment. Capture 5–10 distinct, sharp frames with one face, moving slightly between captures. In simulation, replace the uploaded frame before each capture. The system rejects duplicate faces and assigns an ID automatically. Step away and approach again to verify the match. Deleting a person requires the PIN and explicit confirmation.
+On the first run, your face should show **UNKNOWN PERSON**. Click **Enroll this person**, enter the admin PIN and a name, and start enrollment. Capture 5–10 distinct, sharp frames with one face, moving slightly between captures. For a photo-based simulation, use **Optional enrollment sample** and replace it before each capture. For the live webcam, leave that upload empty. The system rejects duplicate faces and assigns an ID automatically. Step away and approach again to verify the match. Deleting a person requires the PIN and explicit confirmation.
 
 The default cosine threshold is **0.50**. Set a different threshold with `--threshold`. The events table and charts use `data/face-door.sqlite3`. That database holds names, embedding templates, and event records. Local image uploads may be cached temporarily under `.tools/gradio-cache`. The repository ignores images, embeddings, databases, and models.
 
 ## Models
 
-Use the official buffalo_l archive and put only `det_10g.onnx` and `w600k_r50.onnx` in `models/buffalo_l`. InsightFace runs those detection and recognition models with the ONNX Runtime CPU provider. The model weights are licensed separately from the Python library for non-commercial research. [Official weights](https://github.com/deepinsight/insightface/releases/tag/v0.7) · [Model license information](https://github.com/deepinsight/insightface/blob/master/python-package/docs/model_zoo.md)
+Use the official buffalo_l archive and put only `det_10g.onnx` and `w600k_r50.onnx` in `models/buffalo_l`. InsightFace runs those detection and recognition models through ONNX Runtime. The model weights are licensed separately from the Python library for non-commercial research. [Official weights](https://github.com/deepinsight/insightface/releases/tag/v0.7) · [Model license information](https://github.com/deepinsight/insightface/blob/master/python-package/docs/model_zoo.md)
+
+On Windows with a compatible NVIDIA driver, run `.\scripts\setup-gpu.ps1` once after `uv sync`. The CUDA runtime libraries install in the ignored `.tools/gpu` folder. Source runs auto-select CUDA when both models initialize successfully and use CPU otherwise. The dashboard shows which provider is active. Use `--device cuda` to require GPU operation or `--device cpu` for a CPU-only run. The packaged API defaults to CPU. [ONNX Runtime CUDA requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
 ## Run the API and client
 
