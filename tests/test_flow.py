@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from face_door import api
 from face_door.controller import Door
-from face_door.serial_link import Board
+from face_door.serial_link import Board, Reading
 from face_door.storage import Store
 from face_door.vision import Face
 
@@ -120,12 +120,15 @@ class FaceDoorTests(unittest.TestCase):
         self.door.step()
         self.assertEqual(self.door.state, "NO_FACE")
         self.assertEqual(self.door.elapsed_ms, 5000)
+        self.now = 5.2
+        self.camera.frame = self.frame(1)
+        self.door.step()
+        self.assertIs(self.door.frame, self.camera.frame)
+        self.assertEqual(self.door.state, "NO_FACE")
         self.leave()
         self.assertEqual(self.door.output()[0], "SYSTEM READY")
 
     def test_missing_camera_and_unplug(self):
-        from face_door.serial_link import Reading
-
         board = BoardStub()
         self.door.board = board
         self.camera.broken = True
@@ -135,12 +138,56 @@ class FaceDoorTests(unittest.TestCase):
         self.assertEqual(self.door.state, "CAMERA_ERROR")
         board.sample = Reading(None)
         self.door.step()
+        self.assertEqual(self.door.state, "CAMERA_ERROR")
+        self.now = 1
+        self.door.step()
         self.assertEqual(self.door.state, "SENSOR_ERROR")
         board.error = "Disconnected"
         board.sample = Reading(None)
         self.door.step()
         self.assertEqual(self.door.state, "OFFLINE")
         self.assertFalse(self.camera.open)
+
+    def test_camera_stays_open_during_bad_echo_and_distance_spike(self):
+        board = BoardStub()
+        self.door.board = board
+
+        def feed(at, cm):
+            self.now = at
+            board.sample = Reading(cm, f"D {cm}" if cm is not None else "D ERR")
+            self.door.step()
+
+        feed(0, 35)
+        self.door.begin_enrollment(self.pin, "Test", 5)
+        feed(.1, None)
+        self.assertEqual(self.door.sensor_packet, "D ERR")
+        self.assertEqual(self.door.state, "UNKNOWN")
+        self.assertTrue(self.camera.open)
+        feed(.2, 96)
+        self.assertTrue(self.camera.open)
+        feed(.3, 36)
+        self.assertTrue(self.camera.open)
+        self.assertIsNotNone(self.door.enrollment)
+
+        feed(.4, 100)
+        self.now = 1
+        self.door.step()
+        self.assertTrue(self.camera.open, "One far measurement must not close the camera")
+        for now in (1.1, 1.2, 1.3, 1.4, 1.5):
+            feed(now, 100)
+            self.assertTrue(self.camera.open)
+        feed(1.6, 100)
+        self.assertFalse(self.camera.open)
+        self.assertEqual(self.door.state, "READY")
+
+        feed(1.7, 40)
+        self.assertTrue(self.camera.open)
+        feed(2.6, None)
+        self.assertFalse(self.camera.open)
+        self.assertEqual(self.door.state, "SENSOR_ERROR")
+        feed(2.7, 40)
+        self.assertTrue(self.camera.open)
+        self.assertEqual(self.door.state, "UNKNOWN")
 
     def test_endpoints(self):
         with TestClient(api.create_app(TestEngine(), self.store, .5)) as client:

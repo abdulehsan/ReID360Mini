@@ -193,9 +193,13 @@ def build(door):
             preview = f'<img alt="Door camera frame" src="data:image/jpeg;base64,{image}">'
         else:
             cached_frame = cached_preview = None
-            camera_state = {"READY": "Camera off", "LOOK": "Opening camera",
-                            "CAMERA_ERROR": "Camera unavailable"}.get(state, "Waiting for camera")
-            hint = "Waiting for someone to approach." if state == "READY" else "No frame available."
+            camera_state, hint = {
+                "READY": ("Camera off", "Waiting for someone to approach."),
+                "LOOK": ("Opening camera", "Waiting for the first frame."),
+                "OFFLINE": ("Camera off", "Waiting for the Arduino connection."),
+                "SENSOR_ERROR": ("Camera off", "Waiting for a valid ultrasonic reading."),
+                "CAMERA_ERROR": ("Camera unavailable", "Check the webcam connection."),
+            }.get(state, ("Waiting for camera", "No frame available."))
             preview = f'<div class="monitor-empty"><strong>{camera_state}</strong>{hint}</div>'
         person = result.match if result else None
         indicator = {"G": "Green", "R": "Red", "-": "Off"}[led]

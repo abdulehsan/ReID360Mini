@@ -13,6 +13,8 @@ from .vision import Result, good_sample, recognize
 
 NEAR_CM = 60
 LEAVE_CM = 65
+LEAVE_SECONDS = 0.45
+INVALID_READING_GRACE = 0.8
 FACE_SECONDS = 5
 
 
@@ -65,6 +67,8 @@ class Door:
         self.distance = None
         self.sensor_packet = None
         self.sensor_received_at = None
+        self.last_valid_at = None
+        self.far_since = None
         self.state = "READY"
         self.started = None
         self.frame = None
@@ -128,27 +132,46 @@ class Door:
         self.beep = "N"
 
     def measure(self, now):
+        reading = None
         if not self.board:
             self.distance = self.sim_distance
         else:
             reading = self.board.poll(now)
-            if reading:
+            if self.board.error:
+                self.distance = None
+                self.last_valid_at = None
+            elif reading is not None:
                 self.distance = reading.distance
                 if reading.packet is not None:
                     self.sensor_packet, self.sensor_received_at = reading.packet, now
-            elif self.board.error:
-                self.distance = None
+                if valid_distance(self.distance):
+                    if self.last_valid_at is not None and now - self.last_valid_at >= LEAVE_SECONDS:
+                        self.far_since = None
+                    self.last_valid_at = now
         if not valid_distance(self.distance):
+            self.far_since = None
+            if self.last_valid_at is not None and now - self.last_valid_at < INVALID_READING_GRACE:
+                return
             fault = "OFFLINE" if self.board and self.board.error else "SENSOR_ERROR"
             if fault != self.state:
                 self.reset()
+                self.ready_for_person = True
                 self.finish(fault)
             return
         if self.distance >= LEAVE_CM:
+            if self.board and not self.ready_for_person:
+                if reading is None:
+                    return
+                if self.far_since is None:
+                    self.far_since = now
+                if now - self.far_since < LEAVE_SECONDS:
+                    return
+            self.far_since = None
             self.ready_for_person = True
             if self.state != "READY":
                 self.reset()
             return
+        self.far_since = None
         if self.state in ("OFFLINE", "SENSOR_ERROR"):
             self.reset()
         if self.distance < NEAR_CM and self.state == "READY" and self.ready_for_person:
@@ -163,7 +186,7 @@ class Door:
             self.send(now)
             # Publish the new LCD state before a cold camera or inference can block.
             self.last_view = self._read_view()
-            if self.state not in ("LOOK", "MULTIPLE", "KNOWN", "UNKNOWN"):
+            if self.state not in ("LOOK", "MULTIPLE", "KNOWN", "UNKNOWN", "NO_FACE"):
                 return
             if self.state in ("LOOK", "MULTIPLE") and now - self.started >= FACE_SECONDS:
                 if self.frame is None:
