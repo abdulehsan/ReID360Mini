@@ -9,11 +9,20 @@ class Reading:
     packet: str | None = None
 
 
+def open_uno(port, baudrate, **options):
+    from serial import Serial
+
+    stream = Serial(baudrate=baudrate, **options)
+    # Opening the port with DTR asserted can reset the Uno.
+    stream.dtr = False
+    stream.rts = False
+    stream.port = port
+    stream.open()
+    return stream
+
+
 class Board:
-    def __init__(self, port, connect=None):
-        if connect is None:
-            import serial
-            connect = serial.Serial
+    def __init__(self, port, connect=open_uno):
         self.connect, self.port = connect, port
         self.stream = None
         self.retry = self.last_rx = 0

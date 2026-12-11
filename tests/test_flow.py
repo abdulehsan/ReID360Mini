@@ -2,6 +2,7 @@ import secrets
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from face_door import api
 from face_door.controller import Door
-from face_door.serial_link import Board, Reading
+from face_door.serial_link import Board, Reading, open_uno
 from face_door.storage import Store
 from face_door.vision import Face
 
@@ -219,6 +220,20 @@ class FaceDoorTests(unittest.TestCase):
             reading = board.poll(2.8)
             self.assertIsNone(reading.packet)
             self.assertEqual(board.error, "Arduino stopped reporting distance")
+
+    def test_uno_port_opens_with_reset_lines_disabled(self):
+        with patch("serial.Serial") as serial_class:
+            port = serial_class.return_value
+
+            def check_on_open():
+                self.assertIs(port.dtr, False)
+                self.assertIs(port.rts, False)
+                self.assertEqual(port.port, "COM3")
+
+            port.open.side_effect = check_on_open
+            self.assertIs(open_uno("COM3", 115200, timeout=0, write_timeout=.2), port)
+            serial_class.assert_called_once_with(baudrate=115200, timeout=0, write_timeout=.2)
+            port.open.assert_called_once_with()
 
     def test_ultrasonic_readout(self):
         from face_door.dashboard import sensor_panel
