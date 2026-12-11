@@ -9,6 +9,8 @@ import cv2
 import gradio as gr
 from matplotlib.figure import Figure
 
+from .controller import LEAVE_CM, NEAR_CM
+
 
 CSS = """
 html, body { background:#121716; color-scheme:dark; }
@@ -49,7 +51,13 @@ html, body { background:#121716; color-scheme:dark; }
 .metrics dt { color:#b4c0b8; font-size:12px; }
 .metrics dd { color:#f2f4eb; margin:3px 0 0; font-weight:650; font-variant-numeric:tabular-nums;
     overflow-wrap:anywhere; }
-.readout-error { color:#ffa6a0; margin:8px 0 0; }
+.sensor-card { margin-bottom:12px; }
+.sensor-card .sensor-source { color:#b4c0b8; font-size:12px; }
+.sensor-reading { color:#f2f4eb; margin:9px 0 2px; font-size:27px; line-height:1.25;
+    font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.sensor-reading.fault { color:#ffa6a0; font-size:19px; }
+.sensor-detail { color:#b4c0b8; font-size:13px; margin:5px 0 0; overflow-wrap:anywhere; }
+.sensor-detail code { color:#bef5c8; font:13px Consolas,monospace; }
 @media(max-width:720px) {
     #face-door { margin:6px auto; }
     .door-heading { padding:5px 2px 13px; }
@@ -115,6 +123,48 @@ def figures(hourly, scores):
     return figure
 
 
+def sensor_panel(port, distance, error, packet, age):
+    fault = distance is None
+    if port is None:
+        reading = f"{distance:.1f} cm" if distance is not None else "Waiting for simulation"
+        detail = "Simulated distance. Start with --com-port to read the Uno."
+    elif error or packet is None:
+        if error and error != "Waiting for Arduino":
+            if packet is not None:
+                reading = "Readings interrupted"
+            elif error == "Arduino stopped reporting distance":
+                reading = "No distance packets"
+            else:
+                reading = "Serial connection error"
+            detail = f"{error}. Check the USB connection and COM port, and close Serial Monitor."
+        else:
+            reading = "Waiting for readings"
+            detail = "Waiting for the first distance packet from the Uno."
+        fault = True
+    elif distance is None:
+        reading = "No valid distance"
+        detail = ("No echo or object outside 2–400 cm. Point the sensor at a wall about 1 m away."
+                  if packet.strip() == "D ERR" else "The Uno sent an invalid distance.")
+    else:
+        reading = f"{distance:.1f} cm"
+        if distance < NEAR_CM:
+            detail = f"Within the {NEAR_CM} cm trigger distance."
+        elif distance < LEAVE_CM:
+            detail = f"Between trigger and reset. Step back to {LEAVE_CM} cm to reset."
+        else:
+            detail = f"Clear. Move closer than {NEAR_CM} cm to trigger."
+    source = f"{port} · 115200 baud" if port else "Simulation"
+    quality = " fault" if fault else ""
+    last_packet = ""
+    if packet is not None:
+        when = "just now" if age < 1 else f"{int(age)} s ago"
+        last_packet = f'<p class="sensor-detail">Last packet <code>{escape(packet)}</code> · {when}</p>'
+    return (f'<section class="readout sensor-card"><header>Ultrasonic distance'
+            f'<span class="sensor-source">{escape(source)}</span></header>'
+            f'<p class="sensor-reading{quality}">{escape(reading)}</p>'
+            f'<p class="sensor-detail">{escape(detail)}</p>{last_packet}</section>')
+
+
 def build(door):
     cached_frame, cached_preview = None, None
     frame_revision = 0
@@ -125,7 +175,7 @@ def build(door):
 
     def refresh(previous):
         nonlocal cached_frame, cached_preview, frame_revision
-        frame, state, distance, (first, second, led), result, elapsed, error, count = door.view()
+        frame, state, distance, (first, second, led), result, elapsed, error, count, packet, received = door.view()
         caption = "Camera feed"
         with preview_lock:
             if frame is not cached_frame:
@@ -150,7 +200,6 @@ def build(door):
         person = result.match if result else None
         indicator = {"G": "Green", "R": "Red", "-": "Off"}[led]
         values = [
-            ("Distance", f"{distance:.1f} cm" if distance is not None else "—"),
             ("Decision time", f"{elapsed:.0f} ms" if elapsed is not None else "—"),
             ("Name", person.name if person else "—"),
             ("Person ID", person.id if person else "—"),
@@ -158,12 +207,11 @@ def build(door):
             ("Threshold", f"{door.threshold:.2f}"),
         ]
         details = "".join(f"<div><dt>{label}</dt><dd>{escape(str(value))}</dd></div>" for label, value in values)
-        panel = (f'<div class="readout"><header>Door display<span class="indicator {indicator}">'
+        panel = sensor_panel(door.board.port if door.board else None, distance, error, packet,
+                             door.clock() - received if received is not None else 0)
+        panel += (f'<div class="readout"><header>Door display<span class="indicator {indicator}">'
                  f'LED {indicator.lower()}</span></header><div class="lcd">{escape(first)}<br>'
-                 f'{escape(second)}</div><dl class="metrics">{details}</dl>')
-        if error:
-            panel += f'<p class="readout-error">{escape(error)}</p>'
-        panel += "</div>"
+                 f'{escape(second)}</div><dl class="metrics">{details}</dl></div>')
         unknown = state == "UNKNOWN"
         keys = ((revision, None if image else state), panel, unknown, count, unknown)
         monitor_class = "monitor" if image else "monitor is-idle"

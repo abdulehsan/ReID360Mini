@@ -63,6 +63,8 @@ class Door:
         self.sim_distance = 100.0
         self.sim_frame = None
         self.distance = None
+        self.sensor_packet = None
+        self.sensor_received_at = None
         self.state = "READY"
         self.started = None
         self.frame = None
@@ -79,7 +81,8 @@ class Door:
     def _read_view(self):
         return (self.frame, self.state, self.distance, self.output(), self.result, self.elapsed_ms,
                 self.board.error if self.board else None,
-                len(self.enrollment.vectors) if self.enrollment else 0)
+                len(self.enrollment.vectors) if self.enrollment else 0,
+                self.sensor_packet, self.sensor_received_at)
 
     def view(self):
         if not self.lock.acquire(blocking=False):
@@ -131,6 +134,8 @@ class Door:
             reading = self.board.poll(now)
             if reading:
                 self.distance = reading.distance
+                if reading.packet is not None:
+                    self.sensor_packet, self.sensor_received_at = reading.packet, now
             elif self.board.error:
                 self.distance = None
         if not valid_distance(self.distance):

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class Reading:
     distance: float | None
+    packet: str | None = None
 
 
 class Board:
@@ -45,7 +46,8 @@ class Board:
                     value = float(line[2:])
                 except ValueError:
                     value = 0
-                latest = Reading(value if 2 <= value <= 400 else None)
+                latest = Reading(value if 2 <= value <= 400 else None,
+                                 line.rstrip(b"\r").decode("ascii", errors="replace"))
             if latest is not None:
                 self.last_rx = now
                 self.error = None
