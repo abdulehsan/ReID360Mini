@@ -74,6 +74,20 @@ class Door:
         self.last_output = None
         self.next_frame = 0
         self.ready_for_person = True
+        self.last_view = self._read_view()
+
+    def _read_view(self):
+        return (self.frame, self.state, self.distance, self.output(), self.result, self.elapsed_ms,
+                self.board.error if self.board else None,
+                len(self.enrollment.vectors) if self.enrollment else 0)
+
+    def view(self):
+        if not self.lock.acquire(blocking=False):
+            return self.last_view
+        try:
+            return self._read_view()
+        finally:
+            self.lock.release()
 
     def output(self):
         text = {
@@ -142,6 +156,8 @@ class Door:
             now = self.clock()
             self.measure(now)
             self.send(now)
+            # Publish the new LCD state before a cold camera or inference can block.
+            self.last_view = self._read_view()
             if self.state not in ("LOOK", "MULTIPLE", "KNOWN", "UNKNOWN"):
                 return
             if self.state in ("LOOK", "MULTIPLE") and now - self.started >= FACE_SECONDS:
