@@ -9,6 +9,31 @@ class Reading:
     packet: str | None = None
 
 
+UNO_VIDS = {0x2341, 0x2A03, 0x1A86, 0x10C4, 0x0403}
+UNO_HINTS = ("arduino", "ch340", "cp210", "usb serial", "usb-serial", "ftdi")
+
+
+def find_uno_port(ports=None):
+    if ports is None:
+        from serial.tools.list_ports import comports
+
+        ports = list(comports())
+    if not ports:
+        raise ValueError("No serial COM ports found. Plug in the Arduino Uno and try again.")
+    matches = [
+        p for p in ports
+        if getattr(p, "vid", None) in UNO_VIDS
+        or any(hint in f"{getattr(p, 'description', '')} {getattr(p, 'manufacturer', '')}".lower()
+               for hint in UNO_HINTS)
+    ]
+    if len(matches) == 1:
+        return matches[0].device
+    if not matches and len(ports) == 1:
+        return ports[0].device
+    available = ", ".join(f"{p.device} ({getattr(p, 'description', 'unknown')})" for p in (matches or ports))
+    raise ValueError(f"Could not uniquely identify Arduino COM port. Specify --com-port explicitly. Found: {available}")
+
+
 def open_uno(port, baudrate, **options):
     from serial import Serial
 

@@ -23,7 +23,9 @@ def valid_distance(distance):
 
 
 def admin_required(actual, expected):
-    if not expected or not compare_digest(actual.encode(), expected.encode()):
+    if not expected:
+        raise ValueError("Admin PIN is not configured. Set FACE_DOOR_ADMIN_PIN before starting.")
+    if not compare_digest(actual.encode(), expected.encode()):
         raise ValueError("A valid admin PIN is required")
 
 
@@ -39,6 +41,7 @@ class Webcam:
                 self.device.release()
                 self.device = cv2.VideoCapture(self.index)
         if not self.device.isOpened():
+            self.close()
             raise OSError("Webcam is unavailable")
         ok, frame = self.device.read()
         return frame if ok else None
@@ -72,6 +75,8 @@ class Door:
         self.state = "READY"
         self.started = None
         self.frame = None
+        self.faces = ()
+        self.face_frame = None
         self.result = None
         self.enrollment = None
         self.elapsed_ms = None
@@ -86,7 +91,9 @@ class Door:
         return (self.frame, self.state, self.distance, self.output(), self.result, self.elapsed_ms,
                 self.board.error if self.board else None,
                 len(self.enrollment.vectors) if self.enrollment else 0,
-                self.sensor_packet, self.sensor_received_at)
+                self.enrollment.required if self.enrollment else 0,
+                self.sensor_packet, self.sensor_received_at,
+                self.faces if self.face_frame is self.frame else ())
 
     def view(self):
         if not self.lock.acquire(blocking=False):
@@ -114,6 +121,8 @@ class Door:
     def reset(self):
         self.webcam.close()
         self.state = "READY"
+        self.faces = ()
+        self.face_frame = None
         self.started = self.frame = self.result = self.enrollment = self.elapsed_ms = None
 
     def finish(self, state, result=None, beep="N"):
@@ -181,57 +190,67 @@ class Door:
 
     def step(self):
         with self.lock:
-            now = self.clock()
-            self.measure(now)
-            self.send(now)
-            # Publish the new LCD state before a cold camera or inference can block.
-            self.last_view = self._read_view()
-            if self.state not in ("LOOK", "MULTIPLE", "KNOWN", "UNKNOWN", "NO_FACE"):
-                return
-            if self.state in ("LOOK", "MULTIPLE") and now - self.started >= FACE_SECONDS:
-                if self.frame is None:
+            try:
+                now = self.clock()
+                self.measure(now)
+                self.send(now)
+                # Publish the new LCD state before a cold camera or inference can block.
+                self.last_view = self._read_view()
+                if self.state not in ("LOOK", "MULTIPLE", "KNOWN", "UNKNOWN", "NO_FACE"):
+                    return
+                if self.state in ("LOOK", "MULTIPLE") and now - self.started >= FACE_SECONDS:
+                    if self.frame is None:
+                        self.finish("CAMERA_ERROR")
+                        self.webcam.close()
+                    else:
+                        self.finish("NO_FACE", Result("NO_FACE", 0))
+                    self.send(self.clock())
+                    return
+                if now < self.next_frame:
+                    return
+                self.next_frame = now + 0.15
+                try:
+                    frame = (self.sim_frame if not self.board and self.sim_frame is not None
+                             else self.webcam.read())
+                except (OSError, cv2.error):
                     self.finish("CAMERA_ERROR")
                     self.webcam.close()
-                else:
+                    self.send(self.clock())
+                    return
+                if frame is not None:
+                    self.frame = frame
+                if frame is None or self.state not in ("LOOK", "MULTIPLE"):
+                    return
+                faces = tuple(self.engine.faces(frame))
+                self.faces, self.face_frame = faces, frame
+                result = recognize(faces, self.store, self.threshold)
+                if result.decision in ("KNOWN", "UNKNOWN"):
+                    self.finish(result.decision, result, "D" if result.match else "L")
+                    self.send(self.clock())
+                elif self.clock() - self.started >= FACE_SECONDS:
                     self.finish("NO_FACE", Result("NO_FACE", 0))
-                self.send(self.clock())
-                return
-            if now < self.next_frame:
-                return
-            self.next_frame = now + 0.15
-            try:
-                frame = (self.sim_frame if not self.board and self.sim_frame is not None
-                         else self.webcam.read())
-            except (OSError, cv2.error):
-                self.finish("CAMERA_ERROR")
-                self.webcam.close()
-                self.send(self.clock())
-                return
-            if frame is not None:
-                self.frame = frame
-            if frame is None or self.state not in ("LOOK", "MULTIPLE"):
-                return
-            result = recognize(self.engine.faces(frame), self.store, self.threshold)
-            if self.clock() - self.started >= FACE_SECONDS:
-                self.finish("NO_FACE", Result("NO_FACE", 0))
-                self.send(self.clock())
-            elif result.decision == "NO_FACE":
-                self.state = "LOOK"
-            elif result.decision == "MULTIPLE_FACES":
-                self.state = "MULTIPLE"
-            else:
-                self.finish(result.decision, result, "D" if result.match else "L")
-                self.send(self.clock())
+                    self.send(self.clock())
+                elif result.decision == "NO_FACE":
+                    self.state = "LOOK"
+                elif result.decision == "MULTIPLE_FACES":
+                    self.state = "MULTIPLE"
+            finally:
+                self.last_view = self._read_view()
 
-    def simulate(self, distance=None, frame=None):
+    def simulate(self, distance=None, frame=None, *, clear_frame=False):
         with self.lock:
             if self.board:
                 raise ValueError("Simulation is available only without an Arduino port")
             if distance is not None:
+                if distance < NEAR_CM and not self.ready_for_person:
+                    self.reset()
+                    self.ready_for_person = True
                 self.sim_distance = distance
                 if distance >= LEAVE_CM:
                     self.sim_frame = None
-            if frame is not None:
+            if clear_frame:
+                self.sim_frame = None
+            elif frame is not None:
                 self.sim_frame = frame
 
     def begin_enrollment(self, pin, name, required):

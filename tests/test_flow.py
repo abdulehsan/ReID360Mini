@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from face_door import api
 from face_door.controller import Door
-from face_door.serial_link import Board, Reading, open_uno
+from face_door.serial_link import Board, Reading, find_uno_port, open_uno
 from face_door.storage import Store
 from face_door.vision import Face
 
@@ -249,3 +249,70 @@ class FaceDoorTests(unittest.TestCase):
         self.assertIn("Readings interrupted", disconnected)
         self.assertIn("3 s ago", disconnected)
         self.assertIn("Simulated distance", sensor_panel(None, 100, None, None, 0))
+
+    def test_valid_face_at_timeout_boundary_and_last_view(self):
+        class SlowEngine(TestEngine):
+            def __init__(self, test):
+                self.test = test
+
+            def faces(self, frame):
+                self.test.now = 5.05
+                return super().faces(frame)
+
+        door = Door(SlowEngine(self), self.store, .5, self.camera, pin=self.pin, clock=lambda: self.now)
+        self.now = 0.0
+        door.simulate(distance=30)
+        door.step()
+        self.assertEqual(door.state, "UNKNOWN")
+        self.assertEqual(door.last_view[1], "UNKNOWN")
+        self.assertEqual(len(door.last_view[11]), 1)
+
+    def test_resimulate_replaces_photo_and_unset_pin_warns(self):
+        self.store.enroll("Alice", [np.eye(3)[1]] * 5, .5)
+        self.door.simulate(30, self.frame(1))
+        self.door.step()
+        self.assertEqual(self.door.state, "KNOWN")
+        self.door.simulate(30, self.frame(2))
+        self.door.step()
+        self.assertEqual(self.door.state, "UNKNOWN")
+        self.door.simulate(30, clear_frame=True)
+        self.assertIsNone(self.door.sim_frame)
+
+        unlocked_door = Door(TestEngine(), self.store, .5, self.camera, pin=None, clock=lambda: self.now)
+        unlocked_door.simulate(30, self.frame(2))
+        unlocked_door.step()
+        with self.assertRaisesRegex(ValueError, "not configured"):
+            unlocked_door.begin_enrollment("1234", "Bob", 5)
+
+    def test_find_uno_port_and_dashboard_helpers(self):
+        from types import SimpleNamespace
+        from face_door.dashboard import annotate_preview, build, figures, format_events, theme
+
+        uno = SimpleNamespace(device="COM4", vid=0x2341, description="Arduino Uno", manufacturer="Arduino")
+        bt = SimpleNamespace(device="COM7", vid=None, description="Standard Serial over Bluetooth", manufacturer="")
+        self.assertEqual(find_uno_port([bt, uno]), "COM4")
+        self.assertEqual(find_uno_port([bt]), "COM7")
+        with self.assertRaisesRegex(ValueError, "No serial COM ports"):
+            find_uno_port([])
+        with self.assertRaisesRegex(ValueError, "COM4"):
+            find_uno_port([uno, SimpleNamespace(device="COM5", vid=0x1A86, description="USB-SERIAL CH340", manufacturer="")])
+
+        src = self.frame(1)
+        before = src.copy()
+        annotated = annotate_preview(src, "UNKNOWN", None, [Face((10, 10, 80, 80), .99, None)])
+        self.assertTrue(np.array_equal(src, before))
+        self.assertFalse(np.array_equal(annotated, before))
+
+        rows = format_events([("2026-12-16T14:00:00+00:00", "KNOWN", 1, "Alice", 0.74281, 34.74, 22.4, "simulation")])
+        self.assertEqual(rows, [["2026-12-16 14:00:00", "KNOWN", 1, "Alice", "0.743", "34.7", "22", "simulation"]])
+        self.assertIsNotNone(build(self.door))
+        self.assertIsNotNone(theme())
+        self.assertEqual(len(figures([("2026-12-16 14:00", "KNOWN", 2)], [("Alice (#1)", 0.78)]).axes), 2)
+
+    def test_health_reports_provider_and_enrolled_count(self):
+        self.store.enroll("Alice", [np.eye(3)[1]] * 5, .5)
+        with TestClient(api.create_app(TestEngine(), self.store, .5)) as client:
+            health = client.get("/health").json()
+            self.assertEqual(health["status"], "ready")
+            self.assertEqual(health["enrolled"], 1)
+            self.assertIn("provider", health)

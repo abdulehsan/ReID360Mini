@@ -31,7 +31,13 @@ def create_app(engine, store, threshold):
 
     @app.get("/health")
     def health():
-        return {"status": "ready", "model": "buffalo_l", "threshold": threshold}
+        return {
+            "status": "ready",
+            "model": "buffalo_l",
+            "threshold": threshold,
+            "provider": getattr(engine, "provider", "unknown"),
+            "enrolled": len(store.people()),
+        }
 
     def check(image, distance=None):
         result = recognize(engine.faces(decode(image)), store, threshold)

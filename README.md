@@ -11,7 +11,7 @@ $env:FACE_DOOR_ADMIN_PIN = Read-Host 'Set a local admin PIN' -MaskInput
 .\.venv\Scripts\python.exe -m face_door dashboard
 ```
 
-Open [the dashboard](http://127.0.0.1:7860/). In simulation, use **Simulate approach** and **Simulate leaving**. To supply a local photo, expand **Use a test image** on the Monitor tab. Leave it empty to use the webcam. For the hardware setup, add `--com-port COM3` with the actual COM port. Use `--webcam 1` to select a different webcam. Press **Ctrl+C** in the launch terminal to close the server.
+Open [the dashboard](http://127.0.0.1:7860/). In simulation, use **Simulate approach** and **Simulate leaving**. To supply a local photo, expand **Use a test image** on the Monitor tab. Leave it empty to use the webcam. For the hardware setup, add `--com-port auto` (or an explicit port like `--com-port COM3`). Use `--webcam 1` to select a different webcam. Press **Ctrl+C** in the launch terminal to close the server.
 
 On the first run, your face should show **UNKNOWN PERSON**. Click **Enroll this person**, enter the admin PIN and a name, and start enrollment. Capture 5–10 distinct, sharp frames with one face, moving slightly between captures. For a photo-based simulation, use **Optional enrollment sample** and replace it before each capture. For the live webcam, leave that upload empty. The system rejects duplicate faces and assigns an ID automatically. Step away and approach again to verify the match. Deleting a person requires the PIN and explicit confirmation.
 

@@ -1,6 +1,7 @@
 /.venv/
 /.tools/
 /.env
+/archive/
 /models/
 /data/
 /build/
@@ -19,3 +20,4 @@ __pycache__/
 *.png
 *.webp
 *.spec
+~$*
